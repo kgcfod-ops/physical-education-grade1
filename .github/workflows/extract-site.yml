@@ -1,0 +1,75 @@
+name: Extract and publish the Grade 1 site
+on:
+  push:
+    paths:
+      - "site-deploy-v1.1.zip"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate and extract deployment bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="site-deploy-v1.1.zip"
+          test -f "$ARCHIVE"
+          python - <<'PY'
+          from pathlib import PurePosixPath
+          from zipfile import ZipFile
+          archive = "site-deploy-v1.1.zip"
+          with ZipFile(archive) as z:
+              names = [n for n in z.namelist() if not n.endswith("/")]
+              required = {
+                  "index.html",
+                  "README_AR.md",
+                  "css/styles.css",
+                  "js/content.js",
+                  "js/progress.js",
+                  "js/assessments.js",
+                  "js/games.js",
+                  "js/app.js",
+                  "assets/fonts/Cairo-Variable.ttf",
+                  "assets/fonts/OFL.txt",
+                  "assets/icons/favicon.svg",
+              }
+              missing = sorted(required - set(names))
+              if missing:
+                  raise SystemExit("Missing required files: " + ", ".join(missing))
+              for name in names:
+                  p = PurePosixPath(name)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit("Unsafe archive path: " + name)
+                  if not (name in {"index.html", "README_AR.md", ".nojekyll"}
+                          or name.startswith(("css/", "js/", "assets/"))):
+                      raise SystemExit("Unexpected file in deployment bundle: " + name)
+              z.extractall("/tmp/pe-site")
+          PY
+          test -f /tmp/pe-site/index.html
+          test -d /tmp/pe-site/css
+          test -d /tmp/pe-site/js
+          test -d /tmp/pe-site/assets
+          cp -a /tmp/pe-site/. .
+          rm -f "$ARCHIVE"
+          touch .nojekyll
+
+      - name: Commit extracted site files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted site changes."
+            exit 0
+          fi
+          git commit -m "Publish Physical Education Grade 1 V1.1 site"
+          git push origin HEAD:main
